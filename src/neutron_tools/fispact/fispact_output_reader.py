@@ -33,6 +33,18 @@ ntlogger = ut.get_ntlogger()
 
 Lines = Sequence[str]
 FloatOrStr = Union[float, str]
+_IMPLICIT_EXPONENT_RE = re.compile(
+    r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([+-]\d{1,3})$"
+)
+
+
+def _parse_float(value: str) -> float:
+    """Convert standard and legacy Fortran exponent strings to floats."""
+    value = value.strip().replace("D", "E").replace("d", "e")
+    match = _IMPLICIT_EXPONENT_RE.fullmatch(value)
+    if match:
+        value = f"{match.group(1)}E{match.group(2)}"
+    return float(value)
 
 
 @dataclass
@@ -159,7 +171,7 @@ def read_time_step(lines: Lines, i: int) -> FispactTimeStep:
     ts.step_num = i + 1
 
     try:
-        ts.step_length = float(lines[0][50:60])
+        ts.step_length = _parse_float(lines[0][50:60])
     except (ValueError, IndexError) as e:
         raise ValueError(f"Failed to parse step_length from line: {lines[0] if lines else 'empty'}") from e
 
@@ -175,51 +187,45 @@ def read_time_step(lines: Lines, i: int) -> FispactTimeStep:
         raise ValueError(f"Failed to parse num_nuclides at index {ind}") from e
 
     ind = ut.find_ind(lines, "ALPHA BECQUERELS")
-    ts.alpha_act = float(lines[ind][22:34])
-    ts.beta_act = float(lines[ind][54:66])
-    ts.gamma_act = float(lines[ind][87:99])
+    ts.alpha_act = _parse_float(lines[ind][22:34])
+    ts.beta_act = _parse_float(lines[ind][54:66])
+    ts.gamma_act = _parse_float(lines[ind][87:99])
 
     ind = ut.find_ind(lines, "TOTAL ACTIVITY FOR ALL MATERIALS ")
-    ts.total_act = float(lines[ind][40:51])
+    ts.total_act = _parse_float(lines[ind][40:51])
 
     ind = ut.find_ind(lines, "TOTAL ACTIVITY EXCLUDING TRITIUM ")
-    ts.total_act_no_trit = float(lines[ind][40:51])
+    ts.total_act_no_trit = _parse_float(lines[ind][40:51])
 
     ind = ut.find_ind(lines, "TOTAL ALPHA HEAT")
-    ts.alpha_heat = float(lines[ind][40:51])
-    ts.beta_heat = float(lines[ind + 1][40:51])
-    ts.gamma_heat = float(lines[ind + 2][40:51])
-    ts.total_heat = float(lines[ind + 2][90:101])
-    ts.initial_mass = float(lines[ind + 3][40:51])
-    ts.total_heat_no_trit = float(lines[ind + 3][90:101])
-    ts.total_mass = float(lines[ind + 4][40:51])
-    ts.neutron_flux = float(lines[ind + 5][40:51])
+    ts.alpha_heat = _parse_float(lines[ind][40:51])
+    ts.beta_heat = _parse_float(lines[ind + 1][40:51])
+    ts.gamma_heat = _parse_float(lines[ind + 2][40:51])
+    ts.total_heat = _parse_float(lines[ind + 2][90:101])
+    ts.initial_mass = _parse_float(lines[ind + 3][40:51])
+    ts.total_heat_no_trit = _parse_float(lines[ind + 3][90:101])
+    ts.total_mass = _parse_float(lines[ind + 4][40:51])
+    ts.neutron_flux = _parse_float(lines[ind + 5][40:51])
 
-    ts.num_fissions = float(lines[ind + 6][39:51])
+    ts.num_fissions = _parse_float(lines[ind + 6][39:51])
 
-    ts.actinide_burn = float(lines[ind + 6][90:101])
+    ts.actinide_burn = _parse_float(lines[ind + 6][90:101])
 
     ind = ut.find_ind(lines, "DENSITY")
-    ts.density = float(lines[ind][78:86])
+    ts.density = _parse_float(lines[ind][78:86])
 
     if ts.total_act > 0.0:
         # added check for E as if <=1E-100 the E is dropped
         ind = ut.find_ind(lines, "APPM OF He  4 ")
-        ts.appm_he4 = lines[ind][23:33]
-        if "E" in ts.appm_he4:
-            ts.appm_he4 = float(ts.appm_he4)
-        ts.appm_he3 = lines[ind + 1][23:33]
-        if "E" in ts.appm_he3:
-            ts.appm_he3 = float(ts.appm_he3)
-        ts.appm_h3 = lines[ind + 2][23:33]
-        if "E" in ts.appm_h3:
-            ts.appm_h3 = float(ts.appm_h3)
-        ts.appm_h2 = lines[ind + 3][23:33]
-        if "E" in ts.appm_h2:
-            ts.appm_h2 = float(ts.appm_h2)
-        ts.appm_h1 = lines[ind + 4][23:33]
-        if "E" in ts.appm_h1:
-            ts.appm_h1 = float(ts.appm_h1)
+        appm_values = [lines[ind + i][23:33] for i in range(5)]
+        appm_values = [
+            _parse_float(value)
+            if any(exponent in value for exponent in "EeDd")
+            or _IMPLICIT_EXPONENT_RE.fullmatch(value.strip())
+            else value
+            for value in appm_values
+        ]
+        ts.appm_he4, ts.appm_he3, ts.appm_h3, ts.appm_h2, ts.appm_h1 = appm_values
         ind = 1
 
         ts.dom_data = parse_dominant(lines)
@@ -332,23 +338,23 @@ def read_summary_data(data: Lines) -> pd.DataFrame:
                 is_cooling = True
 
             else:
-                time_yrs.append(float(line[24:32]) + to)
-                act.append(float(line[35:43]))
-                dr.append(float(line[58:66]))
-                heat.append(float(line[81:89]))
-                ing.append(float(line[104:112]))
-                inhal.append(float(line[127:135]))
-                trit.append(float(line[150:158]))
+                time_yrs.append(_parse_float(line[24:32]) + to)
+                act.append(_parse_float(line[35:43]))
+                dr.append(_parse_float(line[58:66]))
+                heat.append(_parse_float(line[81:89]))
+                ing.append(_parse_float(line[104:112]))
+                inhal.append(_parse_float(line[127:135]))
+                trit.append(_parse_float(line[150:158]))
                 cooling.append(is_cooling)
 
         else:
-            time_yrs.append(line[20:28])
-            act.append(line[31:39])
-            dr.append(line[54:62])
-            heat.append(line[77:85])
-            ing.append(line[100:108])
-            inhal.append(line[123:131])
-            trit.append(line[146:154])
+            time_yrs.append(_parse_float(line[20:28]))
+            act.append(_parse_float(line[31:39]))
+            dr.append(_parse_float(line[54:62]))
+            heat.append(_parse_float(line[77:85]))
+            ing.append(_parse_float(line[100:108]))
+            inhal.append(_parse_float(line[123:131]))
+            trit.append(_parse_float(line[146:154]))
 
     sum_data.append(time_yrs)
     sum_data.append(act)
@@ -415,14 +421,14 @@ def parse_dominant(data: Lines) -> pd.DataFrame:
     for i, tl in enumerate(topset):
         try:
             act_nuc[i] = tl[7:13].replace(" ", "")
-            act[i] = float(tl[15:25])
-            act_percent[i] = float(tl[27:36])
+            act[i] = _parse_float(tl[15:25])
+            act_percent[i] = _parse_float(tl[27:36])
             heat_nuc[i] = tl[38:44].replace(" ", "")
-            heat[i] = float(tl[46:56])
-            heat_percent[i] = float(tl[58:67])
+            heat[i] = _parse_float(tl[46:56])
+            heat_percent[i] = _parse_float(tl[58:67])
             dr_nuc[i] = tl[69:75].replace(" ", "")
-            dr[i] = float(tl[77:87])
-            dr_percent[i] = float(tl[89:98])
+            dr[i] = _parse_float(tl[77:87])
+            dr_percent[i] = _parse_float(tl[89:98])
         except (ValueError, IndexError) as e:
             raise ValueError(f"Error parsing dominant nuclide line: '{tl}': {e}") from e
 
@@ -439,11 +445,11 @@ def parse_dominant(data: Lines) -> pd.DataFrame:
             break
         try:
             gheat_nuc.append(ll[7:13].replace(" ", ""))
-            gheat.append(float(ll[15:25]))
-            gheat_percent.append(float(ll[27:36]))
+            gheat.append(_parse_float(ll[15:25]))
+            gheat_percent.append(_parse_float(ll[27:36]))
             bheat_nuc.append(ll[38:44].replace(" ", ""))
-            bheat.append(float(ll[46:56]))
-            bheat_percent.append(float(ll[58:67]))
+            bheat.append(_parse_float(ll[46:56]))
+            bheat_percent.append(_parse_float(ll[58:67]))
         except (ValueError, IndexError) as e:
             raise ValueError(f"Error parsing dominant nuclide lower line: '{ll}': {e}") from e
 
@@ -485,7 +491,7 @@ def parse_composition(data: Lines) -> pd.DataFrame:
     for line in data:
         try:
             ele_list.append(line[12:14])
-            atoms.append(float(line[20:30]))
+            atoms.append(_parse_float(line[20:30]))
         except (ValueError, IndexError) as e:
             raise ValueError(f"Error parsing composition line: '{line}': {e}") from e
 
@@ -520,7 +526,7 @@ def parse_spectra(data: Lines) -> List[float]:
     spectra = []
     for line in data:
         try:
-            spectra.append(float(line[130:141]))
+            spectra.append(_parse_float(line[130:141]))
         except (ValueError, IndexError) as e:
             raise ValueError(f"Error parsing gamma spec line: '{line}': {e}") from e
     return spectra
@@ -547,10 +553,10 @@ def parse_inventory(data: Lines) -> pd.DataFrame:
     data = data[4:p2]
     for nuc in data:
         try:
-            nuc_data = [nuc[2:8], float(nuc[14:25]),
-                        float(nuc[28:37]), float(nuc[40:49]),
-                        float(nuc[52:61]), float(nuc[64:72]),
-                        float(nuc[75:84]), float(nuc[87:96])]
+            nuc_data = [nuc[2:8], _parse_float(nuc[14:25]),
+                        _parse_float(nuc[28:37]), _parse_float(nuc[40:49]),
+                        _parse_float(nuc[52:61]), _parse_float(nuc[64:72]),
+                        _parse_float(nuc[75:84]), _parse_float(nuc[87:96])]
             inv.append(nuc_data)
         except (ValueError, IndexError) as e:
             raise ValueError(f"Error parsing inventory line: '{nuc}': {e}") from e
@@ -574,7 +580,7 @@ def read_mass(lines: Lines) -> float:
         line = line.strip()
         match = mass_pattern.match(line)
         if match:
-            return float(match.group(1))
+            return _parse_float(match.group(1))
     return 0.0
 
 
@@ -602,7 +608,7 @@ def read_parameter(data: Lines, sub: str) -> float:
     line = line[1].strip()
     line = line.split(" ")
     try:
-        param = float(line[0])
+        param = _parse_float(line[0])
     except (ValueError, IndexError) as e:
         raise ValueError(f"Could not convert parameter value to float for '{sub}': {line}") from e
     return param
