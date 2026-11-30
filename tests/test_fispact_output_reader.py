@@ -116,6 +116,33 @@ class read_fis_out_test_case(unittest.TestCase):
 class read_summary_data_test_case(unittest.TestCase):
     """ tests for the summary data """
 
+    def test_legacy_fortran_exponents(self):
+        """Parse implicit exponents in legacy summary fields."""
+        summary_line = [" "] * 158
+        fields = {
+            (20, 28): "5.67-123",
+            (31, 39): "1.23-100",
+            (54, 62): "2.34+123",
+            (77, 85): "1.000000",
+            (100, 108): "1.000000",
+            (123, 131): "1.000000",
+            (146, 154): "1.000000",
+        }
+        for (start, end), value in fields.items():
+            summary_line[start:end] = value
+
+        data = [
+            "FISPACT VERSION 07.0/0",
+            "  COOLING STEPS",
+            "".join(summary_line),
+            "0 Mass",
+        ]
+        sum_data = fo.read_summary_data(data)
+
+        self.assertEqual(sum_data["time_years"].iloc[0], 5.67e-123)
+        self.assertEqual(sum_data["act"].iloc[0], 1.23e-100)
+        self.assertEqual(sum_data["dose_rate"].iloc[0], 2.34e123)
+
     def test_cooling(self):
         """ tests that the data is being accurately classified as irradiated or cooling"""
         path = os.path.join(os.path.dirname(__file__), 'test_output', 'fis_test1.out')
@@ -194,6 +221,38 @@ class add_time_columns_test_case(unittest.TestCase):
 
 class parse_functions_test_case(unittest.TestCase):
     """tests for parse functions with error handling"""
+
+    def test_read_parameter_with_legacy_fortran_exponent(self):
+        """Parse an implicit exponent in a scalar parameter."""
+        self.assertEqual(
+            fo.read_parameter(["Total fluence = 5.67-123"], "Total fluence"),
+            5.67e-123,
+        )
+
+    def test_parse_inventory_with_legacy_fortran_exponents(self):
+        """Parse implicit exponents in inventory fields."""
+        inventory_line = [" "] * 96
+        inventory_line[2:8] = "U235  "
+        fields = {
+            (14, 25): "5.67-123",
+            (28, 37): "1.23+100",
+            (40, 49): "2.34-123",
+            (52, 61): "0.0",
+            (64, 72): "0.0",
+            (75, 84): "0.0",
+            (87, 96): "0.0",
+        }
+        for (start, end), value in fields.items():
+            inventory_line[start:end] = f"{value:>{end - start}}"
+
+        inventory = fo.parse_inventory(
+            ["", "", "", "", "".join(inventory_line),
+             "0  TOTAL NUMBER OF NUCLIDES PRINTED IN INVENTORY"]
+        )
+
+        self.assertEqual(inventory["atoms"].iloc[0], 5.67e-123)
+        self.assertEqual(inventory["mass"].iloc[0], 1.23e100)
+        self.assertEqual(inventory["act"].iloc[0], 2.34e-123)
 
     def test_parse_dominant_empty_data(self):
         """Test parse_dominant with invalid input"""
